@@ -862,6 +862,7 @@ class OSD : public display::VideoListener {
         void prefs_take(const kestrel_ui::UiPreferences& p);
         kestrel_ui::DisplayCaps disp_caps() const;
         kestrel_ui::DvrCaps dvr_caps() const;
+        std::string usb_video_said() const;
         bool menu_show_all_adapters = false;
         // What the menu asked of the link's parts, shown until each has
         // carried it out (hud/link_view.hpp).

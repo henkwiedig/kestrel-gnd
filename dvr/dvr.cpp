@@ -206,7 +206,7 @@ int DVR::init(int frm_width, int frm_height) {
 		// A file: 60 fps at most (YouTube plays no faster, and drops or
 		// repeats frames of anything over), within 1% (a 120.19 Hz screen
 		// records every 2nd refresh, not every 3rd).
-		const double want = to_file ? std::min(enc_fps_cap, 60) * 1.01 : enc_fps_cap;
+		const double want = to_file || compose_only ? std::min(enc_fps_cap, 60) * 1.01 : enc_fps_cap;
 		rga_div = (int)std::ceil(hzd / want - 1e-6);
 		if (rga_div < 1) rga_div = 1;
 		const double fps_d = hzd > 0 ? hzd / rga_div : 60;
@@ -274,7 +274,9 @@ int DVR::init(int frm_width, int frm_height) {
 	// SPS/PPS first, exactly as the FPV path primes its parameter sets.
 	if (cam_open() && !screen_enc->header().empty())
 		cam_->write_header(screen_enc->header().data(), screen_enc->header().size());
-	if (!to_file)
+	if (compose_only)
+		printf("DVR: the screen for the USB camera, %dx%d, %.2f a second\n", frm_width, frm_height, screen_fps_exact);
+	else if (!to_file)
 		printf("DVR: screen encoder for the web view, %dx%d at %d fps, %d kbit/s\n",
 		       frm_width, frm_height, screen_fps, bitrate / 1000);
 	else if (leader)
@@ -355,6 +357,7 @@ void DVR::run_screen_rga() {
 		uint32_t last_epoch = 0;
 		int lvx = 0, lvy = 0, lvw = 0, lvh = 0;
 		int lsx = 0, lsy = 0, lsw = 0, lsh = 0;   // and the part of the picture in it
+		bool usb_behind = false;   // the USB camera does not have the last composite
 		// Paused (DvrRecorder::paused): the slots while it lasts are left out
 		// of the count, so the file goes on from where it stopped.
 		int64_t pause_off = 0, last_raw = -1;
@@ -370,7 +373,10 @@ void DVR::run_screen_rga() {
 				// each on the second refresh it is shown.
 				if ((n++ % 32) == 0) {
 					int dom = tap.dominant_parity(div);
-					if (dom >= 0) parity = (dom + 1) % div;
+					// For the USB camera alone, that refresh itself: a
+					// refresh less delay (8 ms at 120 Hz). A picture that
+					// landed on the other one is taken a slot later.
+					if (dom >= 0) parity = (dom + (compose_only ? 0 : 1)) % div;
 				}
 				if ((int)(seq % div) != parity) continue;
 			}
@@ -405,6 +411,8 @@ void DVR::run_screen_rga() {
 			if (same && fresh_wanted()) same = false;
 			// So does a screenshot: it needs a composite of its own.
 			if (same && shot::box().wanted()) same = false;
+			// And a computer that has just opened the USB camera, or one that had no room for the last picture and now has.
+			if (same && usb_ && (usb_->wants_first() || (usb_behind && usb_->ready(to_file)))) same = false;
 			if (same) {
 				p.video.reset();
 				tap.sample_done();
@@ -432,6 +440,16 @@ void DVR::run_screen_rga() {
 				release_buf(idx);
 				n_fail++;
 				continue;
+			}
+			// The USB camera first: it waits for neither a screenshot nor
+			// the encoder below.
+			if (usb_ && usb_->ready(to_file)) {
+				{ std::lock_guard<std::mutex> lk(qm); buf_refs[idx]++; }
+				usb_->offer(this, screen_enc->input_buffer(idx), screen_enc->width(), screen_enc->height(), vb,
+				            [this, idx] { release_buf(idx); });
+				usb_behind = false;
+			} else {
+				usb_behind = true;
 			}
 			if (shot::box().wanted()) give_shot(idx);
 			blend_hist[us / 250 < 63 ? us / 250 : 63]++;
@@ -532,6 +550,12 @@ void DVR::run_screen_rga() {
 	};
 	auto handle = [&](const Shot& s) {
 		if (s.idx < 0 && last_written < 0) { if (!leader) hand_on(s.slot); return; }   // nothing to repeat yet
+		if (compose_only) {
+			if (s.idx >= 0) { keep_latest(s.idx); frames++; }
+			last_written = s.slot;
+			hand_on(s.slot);
+			return;
+		}
 		// Slots nobody filled (the sampler late, the encoder behind) and
 		// unchanged ones are skip frames: the file stays on the slot grid.
 		if (last_written >= 0) {
@@ -593,6 +617,7 @@ void DVR::run_screen_rga() {
 	}
 	sampling = false;
 	if (sampler.joinable()) sampler.join();
+	if (usb_ && !leader) usb_->detach(this);   // done with our inputs
 	if (leader) {
 		std::lock_guard<std::mutex> lk(leader->follow_m);
 		leader->follower = nullptr;
@@ -626,11 +651,11 @@ void DVR::run_screen_rga() {
 		fflush(stdout);
 		return;
 	}
-	printf("DVR: %llu frames encoded, %llu skip frames (%d fps). Sampled %llu slots: %llu unchanged, "
+	printf("DVR: %llu frames %s, %llu skip frames (%d fps). Sampled %llu slots: %llu unchanged, "
 	       "%llu missed (sampler late, or the picture changing size), %llu with the encoder behind, "
 	       "%llu composite failures, %llu "
 	       "before anything was on screen. RGA ~%.2f ms median, ~%.2f ms p99, %.2f ms max\n",
-	       (unsigned long long)frames, (unsigned long long)skips, screen_fps,
+	       (unsigned long long)frames, compose_only ? "composited" : "encoded", (unsigned long long)skips, screen_fps,
 	       (unsigned long long)n_slots, (unsigned long long)n_same, (unsigned long long)n_late,
 	       (unsigned long long)n_busy, (unsigned long long)n_fail, (unsigned long long)n_nothing,
 	       med_i * 0.25, p99_i * 0.25, blend_max / 1000.0);
@@ -1073,7 +1098,8 @@ bool DvrRecorder::start_recording() {
 
     // One screen sampler at a time: the web view's encoder makes way for a
     // screen recording, and then follows its sampler (web_reconcile).
-    if (screen) stop_web();
+    // The USB camera takes the recording's composites.
+    if (screen) { stop_web(); stop_usb(); }
 
     // Everything made from here on - the DVR's thread, the writer's, the
     // encoder's - is scheduled as an ordinary thread (OrdinaryScheduling).
@@ -1092,6 +1118,7 @@ bool DvrRecorder::start_recording() {
     // Measured on the VRX with H.265 at 100: no picture missed, none with the
     // encoder behind, RGA ~5.3 ms a frame, the live picture ~0.5 ms later.
     if (screen) dvr->set_fps_cap(settings_->get(dvr::setting::dvr_screen_fps));
+    if (screen) dvr->set_usb_video(usb_);
     // Room kept on the card while it records, and the recording ended when
     // the card stops taking it (numbered: a later one is not ended for it).
     const uint64_t seq = ++seq_next_;
@@ -1237,7 +1264,7 @@ void DvrRecorder::finish_recording(std::shared_ptr<DVR> dvr, pthread_t tid, cons
     // A phone still watching gets its own screen encoder back.
     {
         std::lock_guard<std::mutex> lk(m_);
-        if (shut_ || !(web_want_ || shot_want_)) return;
+        if (shut_ || !(web_want_ || shot_want_ || usb_want_)) return;
     }
     std::lock_guard<std::mutex> ctl(ctl_);
     web_reconcile();
@@ -1323,7 +1350,7 @@ void DvrRecorder::start_web(const std::shared_ptr<DVR>& leader) {
     web_dvr_ = dvr;
     web_tid_ = tid;
     web_leader_ = leader;
-    if (leader) printf("DVR: web view's encoder follows the screen recording\n");
+    if (leader) printf("DVR: web view's encoder follows the %s\n", leader == usb_dvr_ ? "USB camera's sampler" : "screen recording");
 }
 
 void DvrRecorder::stop_web() {
@@ -1338,14 +1365,26 @@ void DvrRecorder::stop_web() {
 }
 
 void DvrRecorder::web_reconcile() {
-    bool want, rec_screen, screen_finishing;
+    bool want, usb_want, rec_screen, screen_finishing;
     std::shared_ptr<DVR> rec;
     {
         std::lock_guard<std::mutex> lk(m_);
         want = (web_want_ || shot_want_) && !shut_;
+        usb_want = usb_want_ && usb_ && !shut_;
         rec_screen = running_ && rec_screen_;
         screen_finishing = finishing_ && rec_screen_;
         rec = dvr_;
+    }
+    // The USB camera's sampler, only while nothing else composites the screen
+    // as often: a screen recording does. The web view's encoder may be
+    // following it, and goes first.
+    if (usb_dvr_ && (!usb_want || rec_screen)) {
+        if (web_leader_ == usb_dvr_) stop_web();
+        stop_usb();
+    }
+    if (usb_want && !rec_screen && !screen_finishing && !usb_dvr_) {
+        stop_web();              // the screen has one sampler
+        start_usb();
     }
     if (!want) {
         stop_web();
@@ -1357,7 +1396,7 @@ void DvrRecorder::web_reconcile() {
     if (screen_finishing) return;
     // A screen recording owns the screen's one sampler: the web view's
     // encoder follows it.
-    std::shared_ptr<DVR> lead = rec_screen && rec ? rec : nullptr;
+    std::shared_ptr<DVR> lead = rec_screen && rec ? rec : usb_dvr_;
     if (web_dvr_ && web_leader_ != lead) stop_web();
     start_web(lead);
 }
@@ -1385,6 +1424,56 @@ void DvrRecorder::set_shot_watching(bool on) {
         std::lock_guard<std::mutex> lk(m_);
         if (shut_ || shot_want_ == on) return;
         shot_want_ = on;
+    }
+    std::thread([this] {
+        std::lock_guard<std::mutex> ctl(ctl_);
+        web_reconcile();
+    }).detach();
+}
+
+void DvrRecorder::start_usb() {
+    int sw = 0, sh = 0, fps = 0;
+    std::atomic<bool>* stop_signal = nullptr;
+    display::Display* disp_dev = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!configured_ || !disp_dev_ || sw_ <= 0 || sh_ <= 0) {
+            printf("DVR: USB camera - the screen is not known yet\n");   // asked again (UsbVideo)
+            return;
+        }
+        fps = fps_; sw = sw_; sh = sh_; stop_signal = stop_; disp_dev = disp_dev_;
+    }
+    OrdinaryScheduling ordinary;
+    auto dvr = std::make_shared<DVR>(*settings_, "", VideoCodec::H264, fps, DvrFormat::FMP4, stop_signal, true, false);
+    dvr->set_display_dev(disp_dev);
+    dvr->set_compose_only();
+    dvr->set_usb_video(usb_);
+    if (dvr->init(sw, sh) != 0) {
+        printf("DVR: USB camera - the screen cannot be composited\n");
+        return;
+    }
+    pthread_t tid;
+    if (pthread_create(&tid, nullptr, DVR::run_dvr_thread, dvr.get()) != 0) {
+        printf("DVR: USB camera - no thread\n");
+        return;
+    }
+    usb_dvr_ = dvr;
+    usb_tid_ = tid;
+}
+
+void DvrRecorder::stop_usb() {
+    if (!usb_dvr_) return;
+    usb_dvr_->stop();
+    pthread_join(usb_tid_, nullptr);
+    usb_dvr_.reset();
+    usb_tid_ = 0;
+}
+
+void DvrRecorder::set_usb_watching(bool on) {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (shut_ || (!on && !usb_want_)) return;
+        usb_want_ = on;
     }
     std::thread([this] {
         std::lock_guard<std::mutex> ctl(ctl_);
@@ -1475,6 +1564,7 @@ void DvrRecorder::shutdown() {
         std::lock_guard<std::mutex> lk(m_);
         web_want_ = false;
         shot_want_ = false;
+        usb_want_ = false;
         shut_ = true;     // a viewer arriving now starts nothing (the web view stops after us)
     }
     stop_recording();
@@ -1484,4 +1574,5 @@ void DvrRecorder::shutdown() {
         finished_cv_.wait(lk, [this] { return !finishing_; });
     }
     stop_web();
+    stop_usb();
 }

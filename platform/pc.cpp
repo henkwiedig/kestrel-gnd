@@ -41,6 +41,8 @@ std::unique_ptr<hal::ScreenEncoder> make_screen_encoder() {
     return std::unique_ptr<hal::ScreenEncoder>(new hal::NoScreenEncoder());
 }
 
+std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() { return nullptr; }
+
 std::unique_ptr<hal::ScreenCompositor> make_screen_compositor() {
     return std::unique_ptr<hal::ScreenCompositor>(new hal::NoScreenCompositor());
 }

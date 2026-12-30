@@ -295,6 +295,8 @@ int main() {
         check(!find(dvr_rows(dvr), "dvr_source")->editable, "Source a reading without the screen");
         dvr.screen_source = true;
         check(find(dvr_rows(dvr), "dvr_source")->editable, "Source a choice with the screen");
+        dvr.usb_video = true;
+        check(names(dvr_rows(dvr)) == "Source, Record on Arm, Folder, Space Left, USB Storage, USB Video, Format DVR", "USB Video under USB Storage, where the receiver has it");
         DvrCaps ascent{false, true, true, true};
         ascent.audio_record = true;
         check(names(dvr_rows(ascent)) == "Source, Recording, Record on Arm, Audio Record, Gallery, Folder, Space Left, USB Storage, Format SD Card", "DVR on the AR9311s");

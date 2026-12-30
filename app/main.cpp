@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -249,6 +250,21 @@ int main(int argc, char **argv)
         g_settings, codec, dvr_framerate > 0 ? dvr_framerate : 60, dvr_format, &signal_stop,
         g_settings.get(dvr::setting::dvr_dir));
 
+    // DVR > USB Video: the screen as a USB camera, while the computer has it
+    // open. The socket is there whatever the setting: fpvos-uvc may outlive a
+    // restart of this program, and connects to it again.
+    dvr::UsbVideo usb_video(platform::make_jpeg_encoder(), dvr::UsbVideo::kSocket,
+                            std::clamp(g_settings.get(dvr::setting::usb_video_kbps), 10000, 190000) * 1000);
+    if (dev && platform::caps().screen_enc && dvr::usb_video::available()) {
+        usb_video.on_want([](bool on) { DvrRecorder::instance().set_usb_watching(on); });
+        DvrRecorder::instance().set_usb_video(&usb_video);
+        usb_video.start();
+        if (g_settings.get(dvr::setting::usb_video)) {
+            const bool screen = dev->has_output();
+            dvr::usb_video::apply(true, screen ? dev->mode().w : 1920, screen ? dev->mode().h : 1080);
+        }
+    }
+
     // Live video in a browser: http://<goggle>/ on the USB link or WiFi.
     WebStream::instance().set_radio(&radio_model.radio());
     wifi_set_page_port(g_settings.get(httpd::setting::web_port));
@@ -306,6 +322,7 @@ int main(int argc, char **argv)
 	bb_watchdog_stop();   // a deliberate exit is not a wedge
 	printf("Shutting down threads...\n");
 	DvrRecorder::instance().shutdown();
+	usb_video.stop();
 	WebStream::instance().stop();
 	if (renderer) {
 		ret = pthread_join(tid_rend, NULL);

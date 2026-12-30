@@ -39,5 +39,10 @@ inline constexpr Setting<int> dvr_on_loss{"dvr_on_loss", 0};
 // The web view's screen encoder: frames a second, and its ceiling, kbps.
 inline constexpr Setting<int> web_fps{"web_fps", 30};
 inline constexpr Setting<int> web_kbps{"web_kbps", 5000};
+// DVR > USB Video: the screen as a USB camera (dvr/usb_video.hpp), and what a
+// busy picture is held to, kbps at 60 pictures a second. The default is 250 kB
+// a picture, 10 ms of what USB 2 carries for a camera (24 MB/s).
+inline constexpr Setting<bool> usb_video{"usb_video", false};
+inline constexpr Setting<int> usb_video_kbps{"usb_video_kbps", 120000};
 
 }  // namespace dvr::setting

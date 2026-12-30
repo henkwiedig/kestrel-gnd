@@ -46,6 +46,7 @@ enum DvrFormat {
 
 #include "dvr/writer.hpp"
 #include "dvr/recording_target.hpp"
+#include "dvr/usb_video.hpp"
 
 class DVR {
     private:
@@ -145,6 +146,11 @@ class DVR {
         void run_screen_rga();
         // A screen encoder that writes no file: the web view's (to_file false).
         bool to_file = true;
+        // The USB camera's screen (set_compose_only): sampled and composited for
+        // usb_ and a follower, nothing encoded here.
+        bool compose_only = false;
+        // Takes the sampler's composites as they are made (set_usb_video).
+        dvr::UsbVideo* usb_ = nullptr;
         int  enc_bitrate = 0;    // bps, 0: the recording's 16 Mbit/s
         std::string comment_;    // set_comment()'s
         std::shared_ptr<dvr::RecInbox> inbox_;   // set_inbox()'s
@@ -287,6 +293,11 @@ class DVR {
         // Before init(): take the screen from l's sampler (an RGA recorder
         // already running) instead of sampling it.
         void set_leader(DVR* l) { leader = l; }
+        // Before init(), a sampler of its own (not a follower): each composite
+        // also to the USB camera while the computer has it open.
+        void set_usb_video(dvr::UsbVideo* u) { usb_ = u; }
+        // Before init(): only composites, for the USB camera and a follower.
+        void set_compose_only() { compose_only = true; }
         // Every encoded picture of a screen encoder also to fn (nullptr: none).
         void set_sink(std::function<bool(const uint8_t*, size_t, int)> fn) {
             std::lock_guard<std::mutex> lk(sink_m);
@@ -420,6 +431,15 @@ class DvrRecorder : public RecordingTarget {
         // screen encoder runs until it has one - its sampler hands the
         // composite it made to shot::box(). Any thread.
         void set_shot_watching(bool on);
+        // DVR > USB Video (dvr/usb_video.hpp), once, before anything is recorded.
+        void set_usb_video(dvr::UsbVideo* u) { usb_ = u; }
+        // The computer has the USB camera open: the screen is composited for
+        // it, up to 60 times a second - by a screen recording's sampler while
+        // one runs, else by one that encodes nothing, which the web view's
+        // encoder then follows. Said again, it is set up again if missing. Any
+        // thread.
+        void set_usb_watching(bool on);
+        bool usb_video_failed() const { return usb_ && usb_->failed(); }
         // Set up the web view's encoder again if it is wanted but missing
         // (it could not start: the screen not known yet, no encoder).
         void web_retry();
@@ -449,6 +469,8 @@ class DvrRecorder : public RecordingTarget {
         void web_reconcile();
         void start_web(const std::shared_ptr<DVR>& leader);
         void stop_web();
+        void start_usb();
+        void stop_usb();
         void attach_web(DVR* d);
         WebHooks             web_hooks_;
         bool                 web_want_ = false;
@@ -458,6 +480,10 @@ class DvrRecorder : public RecordingTarget {
         std::shared_ptr<DVR> web_dvr_;
         std::shared_ptr<DVR> web_leader_;           // the recording web_dvr_ follows, if any
         pthread_t            web_tid_ = 0;
+        dvr::UsbVideo*       usb_ = nullptr;
+        bool                 usb_want_ = false;     // under m_
+        std::shared_ptr<DVR> usb_dvr_;              // under ctl_
+        pthread_t            usb_tid_ = 0;
 
         std::mutex           ctl_;    // one start or stop at a time (see start_recording)
         mutable std::mutex   m_;      // the fields below, briefly

@@ -495,6 +495,11 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p) {
           "while it is on. Eject it on the computer, then turn it off. Off again after a restart."
         : "The recordings partition as a USB drive on your computer: copy or delete recordings there. Nothing "
           "records while it is on. Eject it on the computer, then turn it off. Off again after a restart."));
+    if (caps.usb_video)
+        rows.push_back(external("usb_video", "USB Video",
+            "The screen, video and HUD, as a USB camera on your computer (OBS, QuickTime, the Camera app), beside "
+            "this picture. It takes no work until the computer opens it. The USB connection drops for a moment when "
+            "this changes."));
     rows.push_back(caps.whole_card
         ? external("format_card", "Format SD Card", "Erases the whole SD card and makes it one exFAT partition for recordings. Settings and pairing "
                                                         "are kept. Enter, then Enter again within 5 s.")

@@ -1,5 +1,6 @@
 #include "hal/rockchip/mpp_encoder.hpp"
 #include "base/video_codec.hpp"
+#include "hal/jpeg_encoder.hpp"
 
 // The RK3568 VEPU, reachable only through Rockchip MPP. Built only with
 // KESTREL_HAL=rockchip; other builds get the HAL's no-encoder stand-in.
@@ -104,7 +105,8 @@ bool MppH264Encoder::init(int width, int height, int fps, int bitrate_bps, bool 
         if (pkt) mpp_packet_deinit(&pkt);
     }
 
-    frame_size_ = (size_t)w_ * h_ * 3 / 2;    // NV12
+    // NV12, with room for the JPEG encoder, which reads these buffers too.
+    frame_size_ = hal::jpeg_input_size(w_, h_);
     MppBufferGroup grp = nullptr;
     if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_ION)) {
         printf("MppEnc: buffer group alloc failed\n");

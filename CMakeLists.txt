@@ -147,7 +147,7 @@ kestrel_module(base FOLDERS base DEPS utils
 set(_hal_srcs hal/ffmpeg/vdec_ffmpeg.cpp hal/frame_length.cpp hal/plane_rules.cpp hal/wifi_ap.cpp hal/grey_scaler.cpp
               hal/rockchip/vop2_frame_length.cpp)
 if(USE_RKMPP)
-    list(APPEND _hal_srcs hal/rockchip/vdec_rk.cpp hal/rockchip/mpp_encoder.cpp
+    list(APPEND _hal_srcs hal/rockchip/vdec_rk.cpp hal/rockchip/mpp_encoder.cpp hal/rockchip/mpp_jpeg.cpp
                           hal/rockchip/rga_compositor.cpp hal/rockchip/rga_strips.cpp)
 endif()
 kestrel_module(hal FOLDERS hal DEPS base
@@ -257,7 +257,7 @@ kestrel_module(platform FOLDERS platform DEPS hal bsp render display system
     LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES} ${CAIRO_LIBRARIES})
 kestrel_module(dvr FOLDERS dvr DEPS platform system
     SOURCES dvr/camera_track.cpp dvr/rec_tracks.cpp dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
-            dvr/dvr_library.cpp dvr/dvr_recover.cpp dvr/screenshot.cpp dvr/audio_encoder.cpp dvr/picture_sound.cpp)
+            dvr/dvr_library.cpp dvr/dvr_recover.cpp dvr/screenshot.cpp dvr/audio_encoder.cpp dvr/picture_sound.cpp dvr/usb_video.cpp)
 # The recordings' audio track (DVR > Audio Record): its encoder is Opus,
 # libopus (Buildroot's package opus), as on the AR9311 receivers
 # (cmake/ascent.cmake). Without it the row is not offered and recordings have
@@ -439,6 +439,8 @@ if(KESTREL_TESTS)
     kestrel_test(web_dvr_test httpd)
     # A picture of the screen for the Companion: the pixels, the one picture's states.
     kestrel_test(screenshot_test dvr)
+    # DVR > USB Video: credits, only the newest picture, buffers always let go.
+    kestrel_test(usb_video_test dvr)
     # The analog receiver: its menu rows, its channel plan, its side of the
     # box (a stand-in system: no radio, /sys or /proc) and the kept mode.
     kestrel_test(analog_rows_test hud)

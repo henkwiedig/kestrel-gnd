@@ -2,6 +2,7 @@
 // MPP's decoder and screen encoder, RGA's compositor.
 #include "hal/ffmpeg/vdec_ffmpeg.hpp"
 #include "hal/rockchip/mpp_encoder.hpp"
+#include "hal/rockchip/mpp_jpeg.hpp"
 #include "hal/rockchip/rga_compositor.hpp"
 #include "hal/rockchip/rga_strips.hpp"
 #include "hal/rockchip/vdec_rk.hpp"
@@ -49,6 +50,14 @@ std::unique_ptr<hal::ScreenEncoder> make_screen_encoder() {
     return std::unique_ptr<hal::ScreenEncoder>(new MppH264Encoder());
 #else
     return std::unique_ptr<hal::ScreenEncoder>(new hal::NoScreenEncoder());
+#endif
+}
+
+std::unique_ptr<hal::JpegEncoder> make_jpeg_encoder() {
+#if KESTREL_SCREEN_ENC
+    return std::unique_ptr<hal::JpegEncoder>(new MppJpegEncoder());
+#else
+    return nullptr;
 #endif
 }
 

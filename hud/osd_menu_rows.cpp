@@ -271,6 +271,15 @@ kestrel_ui::DisplayCaps OSD::disp_caps() const {
     return caps;
 }
 
+// DVR > USB Video, how it stands: the helper's status line in words.
+std::string OSD::usb_video_said() const {
+    const std::string s = dvr::usb_video::status();
+    if (DvrRecorder::instance().usb_video_failed()) return "This receiver's JPEG encoder does not start: no picture.";
+    if (s.rfind("failed ", 0) == 0) return "USB Video failed: " + s.substr(7) + ".";
+    if (s.rfind("waiting ", 0) == 0) return "Waits for " + s.substr(8) + ".";
+    return {};
+}
+
 kestrel_ui::DvrCaps OSD::dvr_caps() const {
     kestrel_ui::DvrCaps caps;
     // A reading where the screen cannot be recorded: FPV is all there is.
@@ -283,6 +292,7 @@ kestrel_ui::DvrCaps OSD::dvr_caps() const {
     caps.audio_record = dvr::AudioEncoder::available() && !analog_on();
     // Wind Filter: where that sound is recorded or played.
     caps.wind_filter = (dvr::AudioEncoder::available() || sound::LiveSound::available()) && !analog_on();
+    caps.usb_video = platform::caps().screen_enc && dvr::usb_video::available();
     return caps;
 }
 
@@ -562,6 +572,11 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         format_card_.update(dvr_tab, dvr_tab && ui_selected_id() == "format_card", kestrel_ui::monotonic_us());
         format_card_.control(b, kestrel_ui::monotonic_us());
         usb_storage_.control(b);
+        if (dvr_caps().usb_video) {
+            ReceiverControl& c = setting("usb_video", settings_.get(dvr::setting::usb_video) ? 1 : 0,
+                                         {{0, "OFF"}, {1, "ON"}}, false);
+            if (dvr_tab) c.reason = usb_video_said();
+        }
     }
 
     // SYSTEM: the build, and the WiFi (its name, password and channel, or the network joined, the help).
@@ -766,6 +781,13 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         const std::string said = usb_storage_.enter(DvrRecorder::instance().is_recording() ? "STOP RECORDING FIRST"
             : arm_seen_ == 1 ? "DISARM FIRST" : format_card_.formatting() ? "WAIT FOR THE FORMAT" : "");
         printf("menu: DVR > USB Storage: %s\n", said.c_str());
+        return true;
+    }
+    if (id == "usb_video") {
+        settings_.set(dvr::setting::usb_video, value != 0);
+        const display::Mode m = dev && dev->has_output() ? dev->mode() : display::Mode{};
+        dvr::usb_video::apply(value != 0, m.w > 0 ? m.w : 1920, m.h > 0 ? m.h : 1080);
+        printf("menu: DVR > USB Video: %s\n", value ? "ON" : "OFF");
         return true;
     }
     if (id == "format_card") {
