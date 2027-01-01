@@ -151,6 +151,7 @@ inline bool operator!=(const State& a, const State& b) { return !(a == b); }
 // own thread (radio::Link::apply), in order, so its settings have one writer.
 namespace cmd {
 struct AirLogs { bool on; };
+struct FetchAirLogs { uint32_t token; };   // the air unit's logs, here (0: stop)
 struct CameraSetting { int field; int value; };           // CamField
 struct RfControl { int field; int value; int fixed_mhz; };   // RfField; fixed_mhz: RF_CHAN's, else -1
 struct MaxBitrate { int kbps; };
@@ -173,7 +174,7 @@ using Command = std::variant<cmd::AirLogs, cmd::CameraSetting, cmd::RfControl,
                              cmd::MaxBitrate, cmd::MaxBandwidth, cmd::Firmware, cmd::FrameMode,
                              cmd::MaxMcs, cmd::Steady, cmd::ChannelHop, cmd::VideoMode, cmd::Bind,
                              cmd::RegionChanged, cmd::ScanScreen, cmd::MaxExposure, cmd::Strips,
-                             cmd::LinkProfile, cmd::AntiFlicker>;
+                             cmd::LinkProfile, cmd::AntiFlicker, cmd::FetchAirLogs>;
 
 // A command as the radio's queue holds it: numbered in the order it was
 // asked (from 1; 0 is no command).

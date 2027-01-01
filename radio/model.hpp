@@ -81,6 +81,7 @@ public:
     using Held::Held;
     Ticket set_standby(bool on) override;
     Ticket set_logs(bool on) override;
+    void fetch_logs(uint32_t token) override;
 };
 
 class GroundRadioPart final : public detail::Held<gnd::Radio> {

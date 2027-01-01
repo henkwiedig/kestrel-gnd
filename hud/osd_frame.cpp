@@ -363,6 +363,7 @@ void OSD::frame_timers() {
         if (usb_storage_.update(dvr_tab, kestrel_ui::monotonic_us()) != decltype(usb_storage_)::Event::None)
             render_requested = true;
     }
+    if (save_logs_.update(arm_seen_ == 1, parts_.air_unit, kestrel_ui::monotonic_us())) render_requested = true;
     // Refresh Sync on trial that nobody kept: back to the kept value.
     if (sync_confirm_ && sync_confirm_left_s() <= 0) {
         sync_confirm_ = false;

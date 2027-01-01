@@ -120,8 +120,17 @@ int mode_for_aspect(const std::vector<VideoMode>& list, bool four_three, const s
     return m;
 }
 
+// Its own logs on their way here (SYSTEM > Save Logs; radio/air_logs.hpp).
+struct LogsFetch {
+    enum Step : uint8_t { None, Packing, Reading, Done, NoAnswer, Lost, Failed, Stopped };
+    uint32_t token = 0;              // fetch_logs', whose this is
+    uint32_t done = 0, total = 0;    // its bytes
+    Step step = None;                // Done: the file is where dvr/save_logs.hpp takes it
+};
+
 struct UnitState {
     Info info;
+    LogsFetch logs;
     uint32_t features = 0;     // kestrel-air's feature bits and its info's (0: none or stock)
     uint16_t cam_settings = kCamAll;   // the camera rows it applies (CamSetting)
     // The Video Mode list's modes it runs, bit i for the list's mode i
@@ -152,6 +161,9 @@ class Unit : public Part<UnitState> {
 public:
     virtual Ticket set_standby(bool on) = 0;   // AIR UNIT > Standby
     virtual Ticket set_logs(bool on) = 0;      // its flight logs (kestrel-air): HUD > Debug
+    // Its logs fetched (kestrel-air), followed by state().logs with this
+    // token; 0: stop.
+    virtual void fetch_logs(uint32_t token) = 0;
 };
 
 }  // namespace air

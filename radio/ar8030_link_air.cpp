@@ -544,6 +544,7 @@ void Ar8030Link::on_ctrl_bytes(const uint8_t *buf, int n) {
     }
     for (const auto &m : msgs) {
         scan_air_status(m.data(), (int)m.size());
+        air_logs_.bytes(m.data(), m.size(), now_ms());
         uint8_t cmd = 0, status = 0; bool is_ack = false;
         if (sky_ack_.field >= 0 && sky::Proto::parse(m.data(), m.size(), &cmd, &is_ack, &status) &&
             is_ack && cmd == sky_ack_.cmd)
@@ -1558,6 +1559,40 @@ void Ar8030Link::send_spare_power() {
     const int rc = arlink_request(0x0c5a0043, &on, 1, nullptr, 0, &got, 500);
     printf("ar8030: AUTO power lower on a strong signal, for an %s -> %d\n", ar_air_name(air_prj.load()), rc);
     if (rc == 0 || rc == -95) spare_sent_ = link;
+}
+
+// SYSTEM > Save Logs: the next piece of the air unit's logs asked for, and how
+// far it is told. Whole and checked, it goes to the file the packing takes it
+// from (dvr/save_logs.hpp kAir), in RAM.
+void Ar8030Link::air_logs_step() {
+    const auto& st = air_logs_.state();
+    if (!st.token) return;
+    uint8_t ask[11];
+    // With no socket the time still runs: given up like a silent air unit.
+    if (air_logs_.next(now_ms(), ask) && ctrl_sockfd >= 0) {
+        std::vector<uint8_t> f = sky_proto.build(sky::CMD_KA_GET_LOGS, ask, sizeof(ask));
+        bb_socket_write(ctrl_sockfd, f.data(), (uint32_t)f.size(), 20);   // lost: asked again
+    }
+    if (st.step == air_logs_step_ && st.done == air_logs_done_) return;
+    const bool ended = st.step != air_logs_step_ && !air_logs_.active();
+    air_logs_step_ = st.step;
+    air_logs_done_ = st.done;
+    air::LogsFetch said = st;
+    if (ended && st.step == air::LogsFetch::Done) {
+        const std::vector<uint8_t>& a = air_logs_.archive();
+        FILE *out = fopen(kAirLogsFile, "we");
+        const bool ok = out && fwrite(a.data(), 1, a.size(), out) == a.size();
+        if (out && (fclose(out) != 0 || !ok)) unlink(kAirLogsFile);
+        if (!ok) said.step = air::LogsFetch::Failed;
+        if (ctrl_sockfd >= 0) {
+            air_logs_.done_request(ask);
+            std::vector<uint8_t> f = sky_proto.build(sky::CMD_KA_GET_LOGS, ask, sizeof(ask));
+            bb_socket_write(ctrl_sockfd, f.data(), (uint32_t)f.size(), 20);
+        }
+        air_logs_.clear_archive();
+    }
+    if (ended) printf("ar8030: the air unit's logs: step %d, %u of %u bytes\n", (int)said.step, said.done, said.total);
+    model_.update_unit([&](air::UnitState& u) { u.logs = said; });
 }
 
 // The stock "enable I-frames" message, which the handshake also carries.

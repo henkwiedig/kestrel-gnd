@@ -111,6 +111,8 @@ enum Cmd : uint8_t {
     CMD_KA_AR             = 0x47,  // u8 1/0: the AR gates raced (AR panel > AR Gates): the flight controller's
                                    // data polled often, every answer in the video's SEI - kestrel-air
                                    // that says ar=1 in its info; off again when the link drops
+    CMD_KA_GET_LOGS       = 0x49,  // {u8 op, u32 token, u32 offset, u16 bytes}: its own logs (radio/air_logs.hpp) -
+                                   // kestrel-air; an older one does not answer
 };
 
 // The FPV-channel (ch0) video modes this camera accepts, taken from the mode

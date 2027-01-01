@@ -360,6 +360,11 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
                 "Each core and memory turn amber from 75% and red from 90%.";
         rows.push_back(choice("debug", "Debug", at("debug"), off_on(), help));
     }
+    if (caps.save_logs)
+        rows.push_back(external("save_logs", "Save Logs",
+            "Saves the logs of this receiver and of the air unit in one file beside the recordings, for a bug "
+            "report. Do it after the problem, before the power goes off: the air unit keeps its logs in memory only "
+            "(fpvOS air units). Copy the file with DVR > USB Storage."));
     heading("WHERE YOU FLY");
     rows.push_back(external("licence", "Amateur Licence",
         "Whether you hold an amateur radio licence. With it, the amateur band of your country's ITU region "

@@ -44,6 +44,7 @@ struct DisplayCaps {
 
 // What a receiver's SYSTEM tab says besides the rows every one has.
 struct SystemCaps {
+    bool save_logs = false;    // Save Logs: this receiver and the air unit's, on the card
     bool web_region = false;   // the region can also be set from a phone, on the VRX's web page
     bool analog_diag = false;  // ANALOG RECEIVER > Diagnostic Capture (while the analog receiver is on)
 };

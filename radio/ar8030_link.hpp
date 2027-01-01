@@ -18,6 +18,7 @@
 #include "system/air/power.hpp"
 #include "radio/settings.hpp"
 #include "base/bus.hpp"
+#include "radio/air_logs.hpp"
 #include "radio/link.hpp"
 #include "radio/radio.hpp"
 #include "radio/ar8030_config.hpp"
@@ -803,6 +804,10 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         int  wait_sky_status(uint8_t want_cmd, int timeout_ms);
         // 1 accepted, 0 rejected, -1 no ack within timeout_ms.
         int  read_sky_ack(uint8_t want_cmd, int timeout_ms);
+        void air_logs_step();         // SYSTEM > Save Logs: the air unit's, a piece a pass
+        radio::AirLogsFetch air_logs_;
+        air::LogsFetch::Step air_logs_step_ = air::LogsFetch::None;   // as last told
+        uint32_t air_logs_done_ = 0;
         void drain_control_socket();  // keep the port-2 RX ring from overflowing
         void on_ctrl_bytes(const uint8_t *buf, int n);  // the air's reports, MSP, an awaited ack
         sky::Frames ctrl_rx_;            // the control socket's bytes, as whole messages

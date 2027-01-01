@@ -52,6 +52,7 @@ Ticket AirRadioPart::set_tx_power(int mw) { return ticket(m_.post(cmd::RfControl
 
 Ticket UnitPart::set_standby(bool on) { return ticket(m_.post(cmd::CameraSetting{CAM_STANDBY, on ? 1 : 0}), on); }
 Ticket UnitPart::set_logs(bool on) { return ticket(m_.post(cmd::AirLogs{on}), on); }
+void UnitPart::fetch_logs(uint32_t token) { m_.post(cmd::FetchAirLogs{token}); }
 
 Ticket GroundRadioPart::set_firmware(int firmware) {
     const CommandMsg m = m_.post(cmd::Firmware{firmware});

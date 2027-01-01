@@ -26,6 +26,8 @@
 #include "ui/format_card_flow.hpp"
 #include "dvr/usb_storage.hpp"
 #include "ui/usb_storage_flow.hpp"
+#include "dvr/save_logs.hpp"
+#include "ui/save_logs_flow.hpp"
 #include "ui/receiver_rows.hpp"
 #include "display/settings.hpp"
 #include "platform/software.hpp"
@@ -922,6 +924,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // DVR > USB Storage: the card as a USB drive (ui/usb_storage_flow.hpp);
         // read from the helper's status at the start, never saved.
         kestrel_ui::UsbStorageFlow<dvr::usb_storage::Helper> usb_storage;
+        kestrel_ui::SaveLogsFlow<dvr::save_logs::Helper> save_logs;   // SYSTEM > Save Logs
         kestrel_ui::SerialRate serial_rate;
         platform::SupplyReader supply(bsp::board());
         platform::TemperatureReader temperature(bsp::board());
@@ -947,12 +950,22 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // Nor while it is the computer's.
             if(usb_storage.active() && (id=="record" || id=="format_card" || id.compare(0,5,"play:")==0 || id.compare(0,7,"delete:")==0))
                 throw std::runtime_error(dvr::usb_storage::kRefusal);
+            if(id=="save_logs") {
+                const uint64_t t=kestrel_ui::monotonic_us();
+                const bool busy=recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting;
+                return save_logs.enter(usb_storage.active()?dvr::usb_storage::kRefusal:
+                                       busy?"Stop recording and playback first":
+                                       controller.armed(t)?"Disarm first":
+                                       format_card.formatting()?"Wait for the format to finish":"",
+                                       o.recordings,radio_model.radio().state().link.state==2,radio_model.air_unit(),t);
+            }
             if(id=="usb_storage") {
                 const uint64_t t=kestrel_ui::monotonic_us();
                 const bool busy=recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting;
                 return usb_storage.enter(busy?"Stop recording and playback first":
                                          controller.armed(t)?"Disarm first":
                                          format_card.formatting()?"Wait for the format to finish":
+                                         save_logs.packing()?"Wait for Save Logs to finish":
                                          mode.pending?"Keep or revert the new screen mode first":"");
             }
             if(id=="screen_mode" || id=="Video Mode") {
@@ -1040,7 +1053,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 const bool busy=recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting;
                 // Where the helper does not restart the receiver, it reads the outcome (below).
                 return format_card.enter(t,busy?"Stop recording and playback before formatting":
-                                         controller.armed(t)?"Disarm before formatting":"");
+                                         controller.armed(t)?"Disarm before formatting":
+                                         save_logs.packing()?"Wait for Save Logs to finish":"");
             }
             if(id=="analog_rx" && analog_rx) {
                 const int now_in=analog_rx->state().mode;
@@ -1722,6 +1736,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     player.refresh();playback_checked=0;
                 }
                 usb_storage.control(model.backend);
+                if(save_logs.update(controller.armed(now),radio_model.air_unit(),now) && model.menu_open) model.feedback=save_logs.said();
+                save_logs.control(model.backend);
             }
             // A recording stopped with no picture after it (the link gone):
             // its encoder closed all the same. So is one a camera mode has no

@@ -6,6 +6,7 @@
 #include "ui/canopy.hpp"
 #include "ui/format_card_flow.hpp"
 #include "ui/usb_storage_flow.hpp"
+#include "ui/save_logs_flow.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
 #include "ui/right_panel_text.hpp"
@@ -43,6 +44,23 @@ struct FakeCard {
     static constexpr unsigned arm_ms = 5000, gap_ms = 800;
 };
 // The USB Storage helper: its status line, as the worker would write it.
+struct FakeLogs {
+    static inline bool card = true;
+    static inline int starts = 0;
+    static inline std::string missing, line = "running";
+    static bool on_card(const std::string&) { return card; }
+    static std::string start(const std::string&, const std::string& m) { starts++; missing = m; return "x.tar.gz"; }
+    static std::string status() { return line; }
+};
+struct FakeLogsUnit : air::Unit {
+    air::UnitState s; uint32_t token = 0;
+    air::UnitState state() const override { return s; }
+    uint32_t version() const override { return 0; }
+    void watch(bus::Waker*) override {}
+    Ticket set_standby(bool) override { return {}; }
+    Ticket set_logs(bool) override { return {}; }
+    void fetch_logs(uint32_t t) override { token = t; }
+};
 struct FakeUsb {
     struct Result { bool ok = false; std::string text; };
     static inline std::string line;
@@ -258,6 +276,55 @@ int main() {
             UsbStorageFlow<FakeUsb> again;
             check(again.active() && FakeUsb::away && !again.prompt().empty(), "a restart while shared");
             FakeUsb::line = "off turned off"; FakeUsb::away = false;
+        }
+        // SYSTEM > Save Logs: the air unit's fetched first, then packed; packed
+        // without them where there are none, and the row says why.
+        {
+            using Flow = SaveLogsFlow<FakeLogs>;
+            FakeLogsUnit air; BackendState b; Flow f;
+            uint64_t t = 20000000;
+            bool refused = false;
+            try { f.enter("Disarm first", "/card", true, air, t); } catch (const std::runtime_error&) { refused = true; }
+            check(refused && !f.active() && air.token == 0, "not while armed");
+            FakeLogs::card = false; refused = false;
+            try { f.enter("", "/card", true, air, t); } catch (const std::runtime_error&) { refused = true; }
+            check(refused && f.said() == "No card to save them on.", "no card");
+            FakeLogs::card = true;
+            air.s.info.kestrel = true;
+            f.enter("", "/card", true, air, t);
+            check(air.token != 0 && f.active() && !f.packing() && FakeLogs::starts == 0, "asked of the air unit first");
+            air.s.logs = {air.token, 50, 200, air::LogsFetch::Reading};
+            f.update(false, air, t += 100000); f.control(b);
+            check(b.controls["save_logs"].text == "AIR UNIT 25%", "how far it is");
+            air.s.logs.step = air::LogsFetch::Done;
+            f.update(false, air, t += 100000);
+            check(f.packing() && FakeLogs::starts == 1 && FakeLogs::missing.empty(), "then packed");
+            FakeLogs::line = "ok x.tar.gz";
+            check(f.update(false, air, t += 600000) && f.said() == "Saved: x.tar.gz, with the air unit's.", "saved, with both");
+            // An older kestrel-air: this receiver's alone.
+            FakeLogs::line = "running";
+            f.enter("", "/card", true, air, t += 1000000);
+            air.s.logs = {air.token, 0, 0, air::LogsFetch::NoAnswer};
+            f.update(false, air, t += 100000);
+            check(f.packing() && FakeLogs::missing.find("did not answer") != std::string::npos, "without the air unit's, and why");
+            FakeLogs::line = "failed the card is full or cannot be written";
+            check(f.update(false, air, t += 600000) && f.said().rfind("Not saved: the card is full", 0) == 0 && !f.active(), "the card full");
+            // RADIO > Receiver to ANALOG on the way: what there is, packed.
+            FakeLogs::line = "running";
+            f.enter("", "/card", true, air, t += 1000000);
+            air.s.logs = {air.token, 50, 200, air::LogsFetch::Stopped};
+            f.update(false, air, t += 100000);
+            check(f.packing() && FakeLogs::missing == "the HD link was switched off", "the HD link gone for analog");
+            FakeLogs::line = "ok x.tar.gz"; f.update(false, air, t += 600000);
+            FakeLogs::line = "failed the card is full or cannot be written";
+            // No link: nothing asked of the radio.
+            air.token = 0;
+            f.enter("", "/card", false, air, t += 1000000);
+            check(f.packing() && air.token == 0, "no air unit linked");
+            FakeLogs::line = "ok x.tar.gz"; f.update(false, air, t += 600000);
+            // Armed on the way: stopped.
+            f.enter("", "/card", true, air, t += 1000000);
+            check(f.update(true, air, t += 100000) && air.token == 0 && !f.active(), "arming stops the fetch");
         }
         // The rows every receiver makes the same way.
         {

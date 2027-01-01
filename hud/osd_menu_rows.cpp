@@ -562,6 +562,7 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         format_card_.update(dvr_tab, dvr_tab && ui_selected_id() == "format_card", kestrel_ui::monotonic_us());
         format_card_.control(b, kestrel_ui::monotonic_us());
         usb_storage_.control(b);
+        save_logs_.control(b);
     }
 
     // SYSTEM: the build, and the WiFi (its name, password and channel, or the network joined, the help).
@@ -760,11 +761,19 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         DvrRecorder::instance().set_screen_mode(dvr_screen);
         return true;
     }
+    if (id == "save_logs") {
+        save_logs_.enter(usb_storage_.active() ? "USB STORAGE IS ON"
+            : DvrRecorder::instance().is_recording() ? "STOP RECORDING FIRST" : arm_seen_ == 1 ? "DISARM FIRST"
+            : format_card_.formatting() ? "WAIT FOR THE FORMAT" : "",
+            dvr_dir_, osd_vars.radio_link.state == 2, parts_.air_unit, kestrel_ui::monotonic_us());
+        return true;
+    }
     if (id == "usb_storage") {
         // The card's files let go of first (usb_storage_.on_card); not
         // while recording, nor in the air.
         const std::string said = usb_storage_.enter(DvrRecorder::instance().is_recording() ? "STOP RECORDING FIRST"
-            : arm_seen_ == 1 ? "DISARM FIRST" : format_card_.formatting() ? "WAIT FOR THE FORMAT" : "");
+            : arm_seen_ == 1 ? "DISARM FIRST" : format_card_.formatting() ? "WAIT FOR THE FORMAT"
+            : save_logs_.packing() ? "WAIT FOR SAVE LOGS" : "");
         printf("menu: DVR > USB Storage: %s\n", said.c_str());
         return true;
     }
@@ -774,7 +783,8 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         // the format stops kestrel-gnd, and the picture with it (the flight
         // controller's last word; one gone quiet while armed still counts).
         const std::string said = format_card_.enter(kestrel_ui::monotonic_us(),
-            DvrRecorder::instance().is_recording() ? "STOP RECORDING FIRST" : arm_seen_ == 1 ? "DISARM FIRST" : "");
+            DvrRecorder::instance().is_recording() ? "STOP RECORDING FIRST" : arm_seen_ == 1 ? "DISARM FIRST"
+            : save_logs_.packing() ? "WAIT FOR SAVE LOGS" : "");
         printf("menu: DVR > Format: %s\n", said.c_str());
         return true;
     }

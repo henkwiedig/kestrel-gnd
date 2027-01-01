@@ -247,6 +247,8 @@ int main() {
         check(names(system_rows(-1, analog)).find("Decoder, ANALOG RECEIVER, Version, Diagnostic Capture") != std::string::npos &&
                   find(system_rows(-1, analog), "analog_version")->help.find("Analog Ascention") != std::string::npos,
               "ANALOG: the analog receiver's engine, by name, before Diagnostic Capture");
+        SystemCaps logs_cap; logs_cap.save_logs = true;
+        check(names(system_rows(-1, logs_cap)).rfind("WiFi, RC Stick control, Save Logs, WHERE YOU FLY", 0) == 0, "SYSTEM > Save Logs");
         SystemCaps web; web.web_region = true;
         check(find(system_rows(-1, web), "area")->help.find("web page") != std::string::npos, "The VRX Pro's web page in Area's help");
         DisplayCaps cal; cal.calibrate_screen = true;

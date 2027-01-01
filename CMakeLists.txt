@@ -460,6 +460,7 @@ if(KESTREL_TESTS)
     kestrel_test(strips_recording_test dvr base)   # STREAM recordings from the joined strips: the screen first, no air switch
     kestrel_test(recording_number_test dvr ui)   # recordings made with no clock keep their order   # a new file when the stream's parameter sets change (fpvOS#35)
     kestrel_test(model_test radio)
+    kestrel_test(air_logs_test radio)   # SYSTEM > Save Logs: the air unit's, over the control socket
     kestrel_test(mode_pick_test)
     kestrel_test(sky_modes_test radio)   # the modes an air unit lists (its info's modes=)
     kestrel_test(sky_config_test radio)  # the handshake's SET_CONFIG frames: Auto Standby, as kept per air unit

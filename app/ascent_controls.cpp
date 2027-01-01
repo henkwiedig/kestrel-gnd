@@ -20,6 +20,7 @@ void Controls::menu_caps(kestrel_ui::Model& model, bool beeper, bool sound) {
     // SYSTEM > Debug: the logs kept on the card (base/sd_log.hpp) and the
     // air unit's flight logs, as on the VRX Pro.
     model.menu.hud.card_logs = true;
+    model.menu.system.save_logs = true;
     model.menu.display.no_signal = true;
     // DVR > Audio Record and Wind Filter: the AR9311 recorder takes the air
     // unit's microphone (dvr/stream_recorder.cpp), where this build can

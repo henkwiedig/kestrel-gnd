@@ -25,6 +25,7 @@ struct Air : Fake<air::Radio,air::RadioState> { bool take_resend(air::Resend&) o
 struct Unit : Fake<air::Unit,air::UnitState> {
     Ticket set_standby(bool v) override { return request(v); }
     Ticket set_logs(bool v) override { return request(v); }
+    void fetch_logs(uint32_t v) override { request(int(v)); }
 };
 struct Ground : Fake<gnd::Radio,gnd::RadioState> {
     Ticket set_firmware(int v) override {return request(v);}

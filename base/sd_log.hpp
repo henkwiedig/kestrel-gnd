@@ -22,6 +22,9 @@
 namespace sd_log {
 // Where the logs go; nothing is written before set_enabled(true).
 void init(const std::string& dir);
+// Whether dir is on a mounted card (or the recordings partition), not the
+// system's own storage or RAM.
+bool on_card(const std::string& dir);
 // On: a new log, if dir is a mounted partition (not the plain mount point;
 // says why not otherwise). Off: what is pending written, the log closed.
 void set_enabled(bool on);

@@ -68,10 +68,18 @@ Ar8030Link::~Ar8030Link() { disconnect_bb(); }
 // loads with restarts it here.
 void Ar8030Link::apply(const radio::Command& c) {
     using namespace radio;
-    static_assert(std::variant_size_v<Command> == 18, "a new command: carry it out here (and save it in Model::save if it is a setting)");
+    static_assert(std::variant_size_v<Command> == 19, "a new command: carry it out here (and save it in Model::save if it is a setting)");
     if (const auto* a = std::get_if<cmd::AirLogs>(&c)) {
         air_logs = a->on;
         request_setting(CAM_AIR_LOGS, a->on);
+    } else if (const auto* a = std::get_if<cmd::FetchAirLogs>(&c)) {
+        if (a->token) {
+            air_logs_.start(a->token, now_ms());
+            air_logs_step_ = air::LogsFetch::None;   // told at the next step
+            air_logs_done_ = 0;
+        } else {
+            air_logs_.stop();   // one that has ended stays as it was told
+        }
     } else if (const auto* a = std::get_if<cmd::CameraSetting>(&c)) {
         request_setting(a->field, a->value);
     } else if (const auto* a = std::get_if<cmd::RfControl>(&c)) {
@@ -295,6 +303,7 @@ void Ar8030Link::run() {
         // last (empty) frame on screen forever. Pipeline does the same at 1Hz.
         drain_control_socket();
         drain_msp_socket();
+        air_logs_step();
         // (The channel scan is the stats thread's: a radio round trip here
         // would stall the video.)
 
@@ -727,5 +736,9 @@ void Ar8030Link::run() {
     }
 
     printf("ar8030: source stopped (%llu frames)\n", (unsigned long long)video_.frames_seen());
+    // The analog receiver's turn, in the middle of Save Logs: told, as nothing
+    // asks for the rest.
+    air_logs_.stop();
+    air_logs_step();
     disconnect_bb();
 }
