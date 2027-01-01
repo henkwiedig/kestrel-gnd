@@ -1,6 +1,8 @@
 // hal/artosyn/wave5_rec_encoder against a driver of this test's own: ioctl()
 // is defined here, the node is a plain file (which poll() always finds ready).
 //   - a flush right after a picture was offered does not leave it busy;
+//   - a picture that takes long: one more waits behind it, no third is held,
+//     and a flush lets the waiting one go;
 //   - a recording's end closes it, whatever was still waiting;
 //   - an encoder that fails every picture counts as failed, a hiccup does not,
 //     and the next recording tries again;
@@ -35,6 +37,7 @@ struct Driver {
     int fail = 0;                                  // the next pictures that fail
     int slow_ms = 0;                               // how long its memory takes to be had
     bool refuse = false;                           // no memory at all
+    bool hold = false;                             // the encoder does not finish
     int opens = 0, closes = 0, encodes = 0;
     int cleaned = 0, not_cleaned = 0;              // coded buffers given back
     bool cached = false, coded = false, back = false;
@@ -89,10 +92,11 @@ int driver(unsigned long op, void* arg) {
     case VIDIOC_DQBUF: {
         auto& b = *static_cast<v4l2_buffer*>(arg);
         if (b.type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-            if (!drv.back) return err(EAGAIN);
+            if (!drv.back || drv.hold) return err(EAGAIN);
             drv.back = false;
             return 0;
         }
+        if (drv.hold) return err(EAGAIN);
         if (drv.fail > 0) { drv.fail--; return err(EIO); }
         if (!drv.coded) return err(EAGAIN);
         drv.coded = false;
@@ -194,6 +198,37 @@ int main() {
             enc.new_stream();
         }
 
+        // One that takes long, and those behind it.
+        {
+            const auto hold = [](bool on) { std::lock_guard<std::mutex> lk(drv.m); drv.hold = on; };
+            hal::Wave5RecEncoder slow(node, [&](hal::PictureEncoder::Coded&&) { out++; });
+            out = 0;
+            check(wait([&] { return slow.offer(picture(), 1, 60); }) && wait([&] { return out == 1; }), "one more encoder");
+            hold(true);
+            const int before = get(drv.encodes);
+            check(wait([&] { return slow.offer(picture(), 1, 60); }) && wait([&] { return get(drv.encodes) > before; }), "a picture that takes long");
+            check(slow.offer(picture(), 1, 60), "one waits behind it");
+            auto third = picture();
+            std::weak_ptr<DecodedUnit> held = third;
+            const bool took = slow.offer(third, 1, 60);
+            third.reset();
+            check(!took && held.expired(), "a third is not taken, nor held");
+            hold(false);
+            check(wait([&] { return out == 3; }), "both recorded after all");
+            hold(true);
+            const int start = get(drv.encodes);
+            check(wait([&] { return slow.offer(picture(), 1, 60); }) && wait([&] { return get(drv.encodes) > start; }), "long again");
+            auto last = picture();
+            held = last;
+            check(slow.offer(last, 1, 60), "and one behind it");
+            last.reset();
+            std::thread flush([&] { slow.release(); });
+            check(wait([&] { return held.expired(); }), "a flush lets the waiting one go at once");
+            hold(false);
+            flush.join();
+            check(wait([&] { return out == 4; }), "and the one being coded is recorded");
+        }
+        out = 0;
         // A flush right behind an offer, before the thread has woken for it.
         int stuck = 0;
         uint64_t longest = 0;

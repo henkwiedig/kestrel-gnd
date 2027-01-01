@@ -91,19 +91,19 @@ bool Wave5RecEncoder::offer(const std::shared_ptr<DecodedUnit>& du, uint64_t us,
     if (failed_.load() || !du || !du->has_prime_fd || du->prime_fd < 0) return false;
     {
         std::lock_guard<std::mutex> lk(m_);
-        if (busy_ || quit_) return false;
+        if (waiting_.size() + encoding_ > kWaiting || quit_) return false;
+        bool taken = false;
         wanted_ = true;
         if (ready_) {
-            busy_ = true;
-            next_ = du;
-            next_us_ = us;
+            waiting_.push_back({du, us});
+            taken = true;
         } else if (!open_req_) {
             // The recording starts with the first picture it can take, not
             // with one held (a buffer the live picture needs) until it can.
             open_req_ = true;
             open_for_ = Layout(*du, fps);
         }
-        if (!busy_) { cv_.notify_all(); return false; }
+        if (!taken) { cv_.notify_all(); return false; }
     }
     cv_.notify_all();
     return true;
@@ -124,9 +124,9 @@ void Wave5RecEncoder::new_stream() {
         std::lock_guard<std::mutex> lk(m_);
         close_req_ = true;
         ready_ = open_req_ = wanted_ = false;
-        // A picture not started yet is the stream's that ends here: encoding
-        // it would open the encoder again after the last recording.
-        drop_next();
+        // Pictures not started yet are the stream's that ends here: encoding
+        // one would open the encoder again after the last recording.
+        drop_waiting();
     }
     // The next recording tries again where opening failed (codec memory may
     // be free by then), recording the stream as it comes only if it fails
@@ -135,24 +135,21 @@ void Wave5RecEncoder::new_stream() {
     cv_.notify_all();
 }
 
-// m_ held. The picture offered and not started yet let go, the encoder idle
-// again: its thread has nothing to wake for and would never say so itself
-// (every later picture was then refused as busy).
-void Wave5RecEncoder::drop_next() {
-    if (!next_) return;
-    next_.reset();
-    busy_ = false;
+// m_ held. The pictures offered and not started yet let go.
+void Wave5RecEncoder::drop_waiting() {
+    if (waiting_.empty()) return;
+    waiting_.clear();
     cv_.notify_all();
 }
 
 void Wave5RecEncoder::release() {
     std::unique_lock<std::mutex> lk(m_);
-    drop_next();
+    drop_waiting();
     // The picture being encoded: its buffer read until the encoder is done.
     // And one being closed: its memory may be what the decoder needs next.
     // (Not one being opened: it holds no picture.)
     cv_.wait_for(lk, std::chrono::milliseconds(200), [this] {
-        return (!busy_ && !closing_ && (!close_req_ || opening_)) || quit_;
+        return (!encoding_ && waiting_.empty() && !closing_ && (!close_req_ || opening_)) || quit_;
     });
 }
 
@@ -163,7 +160,7 @@ void Wave5RecEncoder::run() {
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
     std::unique_lock<std::mutex> lk(m_);
     for (;;) {
-        cv_.wait(lk, [this] { return quit_ || close_req_ || open_req_ || next_; });
+        cv_.wait(lk, [this] { return quit_ || close_req_ || open_req_ || !waiting_.empty(); });
         if (quit_) break;
         if (close_req_) {   // (no picture waits: new_stream let it go, and none is taken until it is open)
             close_req_ = false;
@@ -187,12 +184,14 @@ void Wave5RecEncoder::run() {
             if (close_req_) continue;   // ended meanwhile: closed, and any later wish seen to after it
             open_req_ = false;
             ready_ = ok;
+            if (!ok) drop_waiting();
             if (!ok && wanted_) failed_ = true;
             continue;
         }
-        std::shared_ptr<DecodedUnit> du = std::move(next_);
-        next_.reset();
-        const uint64_t us = next_us_;
+        std::shared_ptr<DecodedUnit> du = std::move(waiting_.front().du);
+        const uint64_t us = waiting_.front().us;
+        waiting_.pop_front();
+        encoding_ = true;
         const int fps = fps_;
         lk.unlock();
         bool ok = true;
@@ -216,8 +215,16 @@ void Wave5RecEncoder::run() {
         du.reset();
         log_stats(get_time_us());
         lk.lock();
-        if (!ok) ready_ = false;
-        busy_ = false;
+        if (!ok) {
+            // Opened again for the one waiting, or else at the next offered.
+            ready_ = false;
+            if (failed_.load()) drop_waiting();
+            if (!waiting_.empty()) {
+                open_req_ = true;
+                open_for_ = Layout(*waiting_.front().du, fps);
+            }
+        }
+        encoding_ = false;
         cv_.notify_all();
     }
     lk.unlock();

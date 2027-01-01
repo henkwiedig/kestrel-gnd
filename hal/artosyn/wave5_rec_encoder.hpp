@@ -5,15 +5,17 @@
 // from its DMA-BUF (each plane's data_offset, no copy) and coded HEVC, a
 // keyframe every second so a recording can be skipped through.
 //
-// One picture in hand at a time: offer() takes one only when the encoder is
-// idle, so it holds at most one of the decoder's buffers, for one encode
-// (~7.7 ms at 1080p, 0.9 ms + 6.3 us a row on the air unit's bench).
+// One picture encoded at a time (~7.7 ms at 1080p, 0.9 ms + 6.3 us a row on
+// the air unit's bench), and kWaiting behind it: now and then one takes
+// several times as long, and the pictures after it catch up. So it holds at
+// most 1 + kWaiting of the decoder's buffers; offer() takes no more.
 // It is opened ahead of a recording (prepare), or else at its first picture,
 // from the codec's own memory - which Linux lends to its file cache: getting
 // it back took up to 600 ms with the cache full, 30 ms with memory free. No
 // picture is held meanwhile. Closed when the recording stops.
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -38,8 +40,9 @@ public:
     bool failed() const override { return failed_.load(); }
 
 private:
+    static constexpr size_t kWaiting = 1;
     void run();
-    void drop_next();
+    void drop_waiting();
     // What it is opened for: the pictures' size and line lengths, their rate.
     struct Layout {
         uint32_t w = 0, h = 0, pitch[3] = {};
@@ -58,9 +61,9 @@ private:
 
     std::mutex m_;
     std::condition_variable cv_;
-    std::shared_ptr<DecodedUnit> next_;   // the picture offered, not yet started
-    uint64_t next_us_ = 0;
-    bool busy_ = false;                   // a picture offered or being encoded
+    struct Offered { std::shared_ptr<DecodedUnit> du; uint64_t us; };
+    std::deque<Offered> waiting_;         // the pictures offered, not yet started
+    bool encoding_ = false;
     bool close_req_ = false, quit_ = false;
     bool ready_ = false;                  // open: takes pictures
     bool open_req_ = false;               // to be opened, for open_for_
