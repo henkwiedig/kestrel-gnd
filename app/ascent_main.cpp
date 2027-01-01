@@ -720,7 +720,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         std::unique_ptr<app::UsbCamera> usb_camera;
         if(dvr::usb_video::available() && app::UsbCamera::available()) {
             usb_camera=std::make_unique<app::UsbCamera>(*receiver.screen,
-                std::clamp(settings.get(dvr::setting::usb_video_kbps),10000,190000));
+                std::clamp(settings.get(dvr::setting::usb_video_kbps),10000,190000),
+                [&recorder] {return recorder.is_recording();});
             usb_camera->start();
             if(settings.get(dvr::setting::usb_video)) dvr::usb_video::apply(true,screen_w,screen_h);
             printf("usb video: offered (%dx%d, %d a second)\n",screen_w,screen_h,app::UsbCamera::kFps);

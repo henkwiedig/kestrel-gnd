@@ -4,6 +4,7 @@
 // computer has the camera open (dvr/usb_video.hpp). Nothing runs and nothing
 // is allocated otherwise.
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -16,9 +17,13 @@ namespace app {
 class UsbCamera {
 public:
     static constexpr int kFps = 30;
+    // While a recording runs: its encoder shares the memory, and at 30 a
+    // second pictures were missing from the recording.
+    static constexpr int kFpsRecording = 15;
     // This firmware has the two drivers.
     static bool available();
-    UsbCamera(display::PlaneScreen& screen, int kbps);
+    // recording: asked for each picture, from the camera's thread.
+    UsbCamera(display::PlaneScreen& screen, int kbps, std::function<bool()> recording);
     ~UsbCamera() { stop(); }
     void start();
     void stop();   // before the screen stops
@@ -29,6 +34,7 @@ private:
     bool wanted() { std::lock_guard<std::mutex> lk(m_); return want_ && !quit_; }
 
     display::PlaneScreen& screen_;
+    const std::function<bool()> recording_;
     std::shared_ptr<hal::Ar9311Jpeg> jpeg_ = std::make_shared<hal::Ar9311Jpeg>();
     dvr::UsbVideo usb_;
     std::mutex m_;

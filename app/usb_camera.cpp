@@ -11,7 +11,6 @@
 
 namespace app {
 namespace {
-constexpr uint64_t kPeriodUs = 1000000 / UsbCamera::kFps;
 // A still screen is sent again this often: some programs take a camera that
 // sends nothing for a dead one.
 constexpr uint64_t kStillUs = 250000;
@@ -21,8 +20,9 @@ bool UsbCamera::available() {
     return access(hal::Ar9311Ge2d::kDevice, F_OK) == 0 && !hal::Ar9311Jpeg::find_device().empty();
 }
 
-UsbCamera::UsbCamera(display::PlaneScreen& screen, int kbps)
+UsbCamera::UsbCamera(display::PlaneScreen& screen, int kbps, std::function<bool()> recording)
     : screen_(screen),
+      recording_(std::move(recording)),
       usb_(std::make_unique<hal::Ar9311JpegEncoder>(jpeg_), dvr::UsbVideo::kSocket, kbps * 1000, 60) {}
 
 void UsbCamera::start() {
@@ -134,7 +134,8 @@ bool UsbCamera::watched(hal::Ar9311Ge2d& ge2d) {
         s.hold.reset();
         serial = s.serial;
         sent = done;
-        due = due + 2 * kPeriodUs < done ? now + kPeriodUs : due + kPeriodUs;
+        const uint64_t period = 1000000 / uint64_t(recording_() ? kFpsRecording : kFps);
+        due = due + 2 * period < done ? now + period : due + period;
         ++pictures;
         scaled += scale;
         compose_us += done - started;
