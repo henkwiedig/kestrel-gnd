@@ -21,6 +21,9 @@ struct DmaPicture {
     int width = 0, height = 0;
 };
 
+// "" when no V4L2 device's name has this in it.
+std::string find_video_device(const char* name);
+
 // Its input buffers, owned here: open() while the camera is watched, close()
 // after - 7 MB of the codec's memory. encode() takes buffer(i).
 class Ar9311Jpeg {
@@ -71,8 +74,16 @@ public:
     void close();
     // video, and ui's pixels in rects over it, into out (video's size). Waits
     // for it: ~16 ms at 1080p, and ~11 ns each pixel of the UI.
-    bool compose(const DmaPicture& video, const DmaPicture& ui, const std::vector<base::Damage>& rects, const DmaPicture& out);
+    bool compose(const DmaPicture& video, const DmaPicture& ui, const std::vector<base::Damage>& rects, const DmaPicture& out) {
+        return draw(&video, ui, rects, out);
+    }
+    // The same where out holds the picture already (Ar9311Scaler): the UI's
+    // pixels only.
+    bool draw_over(const DmaPicture& ui, const std::vector<base::Damage>& rects, const DmaPicture& out) {
+        return draw(nullptr, ui, rects, out);
+    }
 private:
+    bool draw(const DmaPicture* video, const DmaPicture& ui, const std::vector<base::Damage>& rects, const DmaPicture& out);
     int fd_ = -1;
 };
 

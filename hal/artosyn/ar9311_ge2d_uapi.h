@@ -6,6 +6,9 @@
 
 #define AR_GE2D_ABI_VERSION 1
 #define AR_GE2D_MAX_OVERLAYS 8
+/* ar_ge2d_compose.flags: the output already holds the picture (the scaler wrote
+ * it there): only the overlays are drawn, video is not looked at. */
+#define AR_GE2D_IN_PLACE 1
 #define AR_GE2D_YUV420 1 /* planar Y, U, V; BT.709 limited range */
 #define AR_GE2D_ARGB8888 2 /* little-endian B,G,R,A; straight alpha */
 
@@ -28,7 +31,7 @@ struct ar_ge2d_overlay {
 };
 struct ar_ge2d_compose {
 	__u32 version;
-	__u32 flags; /* zero */
+	__u32 flags; /* zero or AR_GE2D_IN_PLACE */
 	__u32 count;
 	__u32 reserved; /* zero */
 	struct ar_ge2d_image video;

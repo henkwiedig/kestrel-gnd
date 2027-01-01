@@ -40,7 +40,8 @@ target_link_libraries(kg_base PUBLIC pthread m)
 add_library(kg_bsp STATIC bsp/board.cpp ${KESTREL_BOARD_SRC})
 add_library(kg_hal STATIC hal/v4l2/vdec_v4l2.cpp hal/source_decoder.cpp
     hal/artosyn/wave5_strips.cpp
-    hal/artosyn/wave5_rec_encoder.cpp hal/artosyn/ar9311_jpeg.cpp)
+    hal/artosyn/wave5_rec_encoder.cpp hal/artosyn/ar9311_jpeg.cpp
+    hal/artosyn/ar9311_scaler.cpp)
 target_include_directories(kg_hal PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_hal PUBLIC kg_base)
 add_library(kg_region STATIC region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp region/height_limits.cpp)
@@ -199,6 +200,8 @@ if(KESTREL_TESTS)
     add_test(NAME ui_damage COMMAND ui_damage_test)
     add_executable(ui_cover_test tools/test/ui_cover_test.cpp)
     add_test(NAME ui_cover COMMAND ui_cover_test)
+    add_executable(ar9311_scaler_test tools/test/ar9311_scaler_test.cpp)
+    add_test(NAME ar9311_scaler COMMAND ar9311_scaler_test)
     add_executable(usb_video_test tools/test/usb_video_test.cpp)
     target_link_libraries(usb_video_test PRIVATE kg_dvr)
     add_test(NAME usb_video COMMAND usb_video_test)

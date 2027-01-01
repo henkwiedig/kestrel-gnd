@@ -29,7 +29,7 @@ int xioctl(int fd, unsigned long op, void* arg) {
 }
 }  // namespace
 
-std::string Ar9311Jpeg::find_device() {
+std::string find_video_device(const char* want) {
     DIR* d = opendir("/sys/class/video4linux");
     if (!d) return {};
     std::string found;
@@ -41,11 +41,13 @@ std::string Ar9311Jpeg::find_device() {
         if (!f) continue;
         const bool got = fgets(name, sizeof(name), f) != nullptr;
         fclose(f);
-        if (got && strstr(name, "ar9311-jpeg")) { found = std::string("/dev/") + e->d_name; break; }
+        if (got && strstr(name, want)) { found = std::string("/dev/") + e->d_name; break; }
     }
     closedir(d);
     return found;
 }
+
+std::string Ar9311Jpeg::find_device() { return find_video_device("ar9311-jpeg"); }
 
 bool Ar9311Jpeg::set_quality(int q) {
     v4l2_control c{};
@@ -200,8 +202,8 @@ void Ar9311Ge2d::close() {
     fd_ = -1;
 }
 
-bool Ar9311Ge2d::compose(const DmaPicture& video, const DmaPicture& ui, const std::vector<base::Damage>& rects,
-                         const DmaPicture& out) {
+bool Ar9311Ge2d::draw(const DmaPicture* video, const DmaPicture& ui, const std::vector<base::Damage>& rects,
+                      const DmaPicture& out) {
     const auto image = [](const DmaPicture& p, uint32_t format) {
         ar_ge2d_image g{};
         for (int i = 0; i < 3; ++i) {
@@ -216,7 +218,8 @@ bool Ar9311Ge2d::compose(const DmaPicture& video, const DmaPicture& ui, const st
     };
     ar_ge2d_compose c{};
     c.version = AR_GE2D_ABI_VERSION;
-    c.video = image(video, AR_GE2D_YUV420);
+    if (video) c.video = image(*video, AR_GE2D_YUV420);
+    else c.flags = AR_GE2D_IN_PLACE;
     c.output = image(out, AR_GE2D_YUV420);
     for (const base::Damage& r : rects) {
         if (c.count == AR_GE2D_MAX_OVERLAYS) return false;
