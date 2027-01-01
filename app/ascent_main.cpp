@@ -83,6 +83,7 @@
 #include "dvr/stream_player.hpp"
 #include "ui_lvgl/view.hpp"
 #include "app/ascent_stats.hpp"
+#include "app/usb_camera.hpp"
 #include "ui/frame_cadence.hpp"
 #include <condition_variable>
 #include <csignal>
@@ -713,6 +714,17 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 });
             printf("strips: offered (decoded in place)\n");
         }
+        // DVR > USB Video: the screen as a USB camera, while the computer has
+        // it open. The socket is there whatever the setting: fpvos-uvc may
+        // outlive a restart of this program, and connects to it again.
+        std::unique_ptr<app::UsbCamera> usb_camera;
+        if(dvr::usb_video::available() && app::UsbCamera::available()) {
+            usb_camera=std::make_unique<app::UsbCamera>(*receiver.screen,
+                std::clamp(settings.get(dvr::setting::usb_video_kbps),10000,190000));
+            usb_camera->start();
+            if(settings.get(dvr::setting::usb_video)) dvr::usb_video::apply(true,screen_w,screen_h);
+            printf("usb video: offered (%dx%d, %d a second)\n",screen_w,screen_h,app::UsbCamera::kFps);
+        }
         std::atomic<bool> source_exited{false}, worker_failed{false};
         struct Join {
             std::atomic<bool> &stop;
@@ -1034,6 +1046,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 link.audio_wind_changed();
                 printf("menu: wind filter %s\n",value?"ON":"OFF");
                 return std::string(value?"Wind Filter ON":"Wind Filter OFF");
+            }
+            if(id=="usb_video" && usb_camera) {
+                settings.set(dvr::setting::usb_video,value!=0);settings.flush();
+                dvr::usb_video::apply(value!=0,screen_w,screen_h);
+                return std::string(value?"USB Video on":"USB Video off");
             }
             if(id=="format_card") {
                 const uint64_t t=kestrel_ui::monotonic_us();
@@ -1722,6 +1739,20 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     player.refresh();playback_checked=0;
                 }
                 usb_storage.control(model.backend);
+                model.menu.dvr.usb_video=bool(usb_camera);
+                if(usb_camera) {
+                    auto& c=model.backend.controls["usb_video"];
+                    c={};c.known=c.enabled=true;
+                    c.value=settings.get(dvr::setting::usb_video)?1:0;
+                    c.text=c.value?"ON":"OFF";
+                    c.choices={{0,"OFF"},{1,"ON"}};
+                    if(dvr_tab) {
+                        const std::string s=dvr::usb_video::status();
+                        if(usb_camera->failed()) c.reason="This receiver cannot take the screen: no picture until a restart.";
+                        else if(s.rfind("failed ",0)==0) c.reason="USB Video failed: "+s.substr(7)+".";
+                        else if(s.rfind("waiting ",0)==0) c.reason="Waits for "+s.substr(8)+".";
+                    }
+                }
             }
             // A recording stopped with no picture after it (the link gone):
             // its encoder closed all the same. So is one a camera mode has no
@@ -2076,6 +2107,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             display.dump(o.screenshot);
         const bool source_failed = source_exited.load();
         player.stop();
+        if(usb_camera) usb_camera->stop();   // it reads the screen's buffers
         workers.finish();
         printf("ar9311: display presentations=%llu UI presentations=%llu\n",
                (unsigned long long)receiver.screen->presented(), (unsigned long long)display.presentations);

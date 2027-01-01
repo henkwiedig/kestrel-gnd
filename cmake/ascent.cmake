@@ -40,7 +40,7 @@ target_link_libraries(kg_base PUBLIC pthread m)
 add_library(kg_bsp STATIC bsp/board.cpp ${KESTREL_BOARD_SRC})
 add_library(kg_hal STATIC hal/v4l2/vdec_v4l2.cpp hal/source_decoder.cpp
     hal/artosyn/wave5_strips.cpp
-    hal/artosyn/wave5_rec_encoder.cpp)
+    hal/artosyn/wave5_rec_encoder.cpp hal/artosyn/ar9311_jpeg.cpp)
 target_include_directories(kg_hal PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_hal PUBLIC kg_base)
 add_library(kg_region STATIC region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp region/height_limits.cpp)
@@ -85,7 +85,7 @@ kestrel_ui_library()
 kestrel_ui_tests()
 add_subdirectory(ui_lvgl)
 add_library(kg_dvr STATIC dvr/telemetry_track.cpp dvr/thumbnails.cpp dvr/stream_recorder.cpp dvr/camera_track.cpp dvr/rec_tracks.cpp dvr/stream_player.cpp dvr/dvr_sink.cpp dvr/hevc_repair.cpp dvr/writer.cpp dvr/mp4.cpp dvr/dvr_library.cpp
-    dvr/dvr_recover.cpp dvr/screenshot.cpp dvr/audio_encoder.cpp dvr/picture_sound.cpp)
+    dvr/dvr_recover.cpp dvr/screenshot.cpp dvr/audio_encoder.cpp dvr/picture_sound.cpp dvr/usb_video.cpp)
 target_link_libraries(kg_dvr PUBLIC kg_base)
 # The DVR audio track's encoder: Opus, libopus (Buildroot's package opus;
 # royalty-free, BSD), found as the AR8030 client library above is. Without it
@@ -110,7 +110,7 @@ if(TARGET lvgl_overlay_test)
     target_link_libraries(lvgl_overlay_test PRIVATE kg_dvr)
     target_compile_definitions(lvgl_overlay_test PRIVATE KESTREL_OVERLAY_FLIGHT=1)
 endif()
-add_executable(kestrel-gnd app/ascent_main.cpp app/ascent_stats.cpp app/ascent_controls.cpp hud/analog_rows.cpp radio/bb_sdk_shim.cpp)
+add_executable(kestrel-gnd app/ascent_main.cpp app/ascent_stats.cpp app/ascent_controls.cpp app/usb_camera.cpp hud/analog_rows.cpp radio/bb_sdk_shim.cpp)
 target_include_directories(kestrel-gnd PRIVATE "${DRM_UAPI_INCLUDE_DIR}")   # display/ascent_kms_mode.hpp
 target_link_libraries(kestrel-gnd PRIVATE kg_platform kg_radio kg_analog kg_lvgl_view kg_dvr kg_httpd kg_msp kg_version)
 # The native ar_libre API is intentionally linked, including optional fast-path
@@ -197,6 +197,11 @@ if(KESTREL_TESTS)
     add_test(NAME best_settings COMMAND best_settings_test)
     add_executable(ui_damage_test tools/test/damage_test.cpp)
     add_test(NAME ui_damage COMMAND ui_damage_test)
+    add_executable(ui_cover_test tools/test/ui_cover_test.cpp)
+    add_test(NAME ui_cover COMMAND ui_cover_test)
+    add_executable(usb_video_test tools/test/usb_video_test.cpp)
+    target_link_libraries(usb_video_test PRIVATE kg_dvr)
+    add_test(NAME usb_video COMMAND usb_video_test)
     add_executable(wave5_strips_test tools/test/wave5_strips_test.cpp)
     target_link_libraries(wave5_strips_test PRIVATE kg_hal)
     add_test(NAME wave5_strips COMMAND wave5_strips_test)

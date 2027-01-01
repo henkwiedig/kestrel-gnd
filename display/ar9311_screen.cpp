@@ -4,6 +4,7 @@
 #include "display/ar9311_screen.hpp"
 #include "display/ascent_kms_mode.hpp"
 #include "display/clock_lock.hpp"
+#include "display/ui_cover.hpp"
 #include "display/lead_runner.hpp"
 #include "display/sync_verified.hpp"
 #include "base/frame_mode.hpp"
@@ -266,6 +267,22 @@ class Ar9311Screen final : public PlaneScreen {
     }
     std::array<Buffer, 3> ui_{};
     std::array<Slot, 3> slots_{};
+    // shown(): the screen as of the last flip, the UI buffer someone reads
+    // (-1: none), and where each UI buffer has anything.
+    std::atomic<bool> watch_shown_{false};
+    std::shared_ptr<DecodedUnit> on_screen_;
+    int on_screen_ui_ = -1, held_ui_ = -1;
+    uint64_t on_screen_us_ = 0, on_screen_serial_ = 0;
+    std::array<UiCover, 3> cover_;
+    std::array<int, 3> ui_fd_{-1, -1, -1};
+    int black_fd_ = -1;
+    int export_fd(const Buffer &b) {
+        drm_prime_handle prime{};
+        prime.handle = b.handle;
+        prime.flags = DRM_CLOEXEC | DRM_RDWR;
+        ctl(fd_, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime, "export plane buffer");
+        return prime.fd;
+    }
     std::array<base::DamageRows, 3> ui_damage_;
     unsigned ui_x_ = 0, ui_y_ = 0, ui_w_ = 0, ui_h_ = 0;   // place_ui(); 0 x 0: the whole screen
     bool first_overlay_ = true;
@@ -867,6 +884,8 @@ class Ar9311Screen final : public PlaneScreen {
             fprintf(stderr, "display stop: %s\n", e.what());
         }
         drop_all_fbs();
+        for (int *p : {&ui_fd_[0], &ui_fd_[1], &ui_fd_[2], &black_fd_})
+            if (*p >= 0) { close(*p); *p = -1; }
         for (auto &b : ui_)
             destroy(b);
         destroy(black_);
@@ -1209,20 +1228,21 @@ class Ar9311Screen final : public PlaneScreen {
         first_overlay_ = false;
         int slot = -1;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            std::unique_lock<std::mutex> lock(mutex_);
             if (done_)
                 return;
-            for (int i = 0; i < 3; ++i)
-                if (slots_[i] == Slot::Free) {
-                    slot = i;
-                    break;
-                }
-            if (slot < 0)
-                for (int i = 0; i < 3; ++i)
-                    if (slots_[i] == Slot::Ready) {
-                        slot = i;
-                        break;
-                    }
+            const auto pick = [&] {
+                for (const Slot want : {Slot::Free, Slot::Ready})
+                    for (int i = 0; i < 3; ++i)
+                        if (slots_[i] == want && i != held_ui_) { slot = i; return true; }
+                return false;
+            };
+            // None only while one is read (shown()), one on the screen and one
+            // on its way there: the next flip frees one.
+            if (!pick() && held_ui_ >= 0)
+                wake_.wait_for(lock, std::chrono::milliseconds(60), [&] { return done_ || pick(); });
+            if (done_)
+                return;
             if (slot < 0)
                 return;
             slots_[slot] = Slot::Writing;
@@ -1235,6 +1255,8 @@ class Ar9311Screen final : public PlaneScreen {
             if (left < right)
                 memcpy(b.pixels + (row + ui_y_) * b.pitch + (left + ui_x_) * 4, argb + row * width + left, (right - left) * 4);
         }
+        if (watch_shown_) cover_[slot].update(argb, int(width), int(height), dirty);
+        else cover_[slot].invalidate();
         dirty.clear();
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1244,6 +1266,57 @@ class Ar9311Screen final : public PlaneScreen {
             slots_[slot] = Slot::Ready;
         }
         wake_.notify_all();
+    }
+    void watch_shown(bool on) override { watch_shown_ = on; }
+    bool shown(PlaneScreen::Shown &out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (done_ || failed_ || on_screen_ui_ < 0 || held_ui_ >= 0) return false;
+        const int ui = on_screen_ui_;
+        try {
+            if (ui_fd_[ui] < 0) ui_fd_[ui] = export_fd(ui_[ui]);
+            if (!on_screen_ && black_fd_ < 0) black_fd_ = export_fd(black_);
+        } catch (const std::exception &e) {
+            fprintf(stderr, "display: %s\n", e.what());
+            return false;
+        }
+        out = {};
+        out.screen_width = width_;
+        out.screen_height = height_;
+        if (on_screen_) {
+            out.width = int(on_screen_->width);
+            out.height = int(on_screen_->height);
+            out.video_fd = on_screen_->prime_fd;
+            for (int i = 0; i < 3; ++i) {
+                out.video_offset[i] = on_screen_->offsets[i];
+                out.video_stride[i] = on_screen_->pitches[i];
+            }
+        } else {
+            // The black one, as large as the screen: rows are its first ones.
+            out.width = width_;
+            out.height = height_;
+            out.video_fd = black_fd_;
+            out.video_offset[1] = 1920 * 1080;
+            out.video_offset[2] = 1920 * 1080 * 5 / 4;
+            out.video_stride[0] = 1920;
+            out.video_stride[1] = out.video_stride[2] = 960;
+        }
+        out.ui_fd = ui_fd_[ui];
+        out.ui_stride = ui_[ui].pitch;
+        if (cover_[ui].valid()) {
+            out.ui_used = cover_[ui].rects(8);
+            for (auto &r : out.ui_used) { r.x += int(ui_x_); r.y += int(ui_y_); }
+        } else {
+            out.ui_used = {{0, 0, width_, height_}};
+        }
+        out.vblank_us = on_screen_us_;
+        out.serial = on_screen_serial_;
+        held_ui_ = ui;
+        out.hold = std::shared_ptr<void>(nullptr, [this, frame = on_screen_](void *) mutable {
+            { std::lock_guard<std::mutex> l(mutex_); held_ui_ = -1; }
+            frame.reset();
+            wake_.notify_all();
+        });
+        return true;
     }
     bool supports_mode(AscentMode mode) const override {
         return std::find(supported_modes_.begin(),supported_modes_.end(),mode)!=supported_modes_.end();
@@ -1378,6 +1451,10 @@ class Ar9311Screen final : public PlaneScreen {
                     if (active_ui >= 0)
                         slots_[active_ui] = Slot::Active;
                     video_active_ = bool(showing.frame);
+                    on_screen_ = showing.frame;
+                    on_screen_ui_ = active_ui;
+                    on_screen_us_ = last_vblank_us_;
+                    ++on_screen_serial_;
                     if (video_changed && frame) {
                         record_shown(*frame, commit_us);
                         const uint64_t stamp = clock_us();
@@ -1449,6 +1526,8 @@ class Ar9311Screen final : public PlaneScreen {
             done_ = true;
             video_active_ = false;
             latest_.reset();
+            on_screen_.reset();
+            on_screen_ui_ = -1;
         }
         wake_.notify_all();
         printf("display: video updates=%llu UI updates=%llu hardware composition\n",

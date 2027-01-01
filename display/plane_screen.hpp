@@ -102,6 +102,26 @@ class PlaneScreen : public hal::FrameSink {
     // follow at all, and FOLLOW's moves made up while on (no camera needed).
     virtual bool can_follow() const { return false; }
     virtual void calibrate_follow(bool on) { (void)on; }
+    // What is on the screen now, for a compositor of its own to read (the USB
+    // camera, app/usb_camera.hpp): the picture (black when there is none) and
+    // the UI, both as DMA-BUFs held as they are while hold lives - let it go
+    // soon, and before the screen goes. One at a time.
+    struct Shown {
+        std::shared_ptr<void> hold;
+        int width = 0, height = 0;             // the picture's, I420
+        int video_fd = -1;
+        uint32_t video_offset[3] = {}, video_stride[3] = {};
+        int screen_width = 0, screen_height = 0;
+        int ui_fd = -1;                        // ARGB, the screen's size
+        uint32_t ui_stride = 0;
+        std::vector<base::Damage> ui_used;     // where it has anything; none overlap
+        uint64_t vblank_us = 0;                // when it went up
+        uint64_t serial = 0;                   // another number, another screen
+    };
+    virtual bool shown(Shown&) { return false; }
+    // shown() will be asked for: from now on, keep account of where the UI
+    // has anything (without it ui_used is the whole screen).
+    virtual void watch_shown(bool) {}
     virtual void run() = 0;
     virtual uint64_t presented() const = 0;
     // Completed flips which replaced the UI buffer, independently of video.
